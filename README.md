@@ -4,7 +4,9 @@
 
 Frame is a static website; it has no build step, backend, package installation, or runtime requirement for visitors. Upload `index.html`, `app.js`, and `styles.css` together to any static web host, such as GitHub Pages, Netlify, or Vercel, and serve the site over HTTPS. Visitors can then play local media in their browser or paste a YouTube link; they do not need to run Node or start a local server.
 
-The YouTube iframe uses `referrerpolicy="strict-origin-when-cross-origin"` to send the site's origin to YouTube, as required for embedded playback. If your host applies a Content Security Policy, allow frames from `https://www.youtube-nocookie.com`. Some videos prohibit embedding or may be unavailable in the viewer's region.
+The YouTube iframe uses `referrerpolicy="strict-origin-when-cross-origin"` to send the site's origin to YouTube, as required for embedded playback. The official YouTube IFrame Player API is loaded to display video titles and play queued links. If your host applies a Content Security Policy, allow scripts from `https://www.youtube.com` and frames from `https://www.youtube-nocookie.com`. Some videos prohibit embedding or may be unavailable in the viewer's region.
+
+Use **Add to queue** to play additional YouTube links in Frame; queued videos play in order when the current video ends. YouTube controls its own cross-origin “More videos” links, so Frame cannot prevent those links from opening YouTube separately. Paste those links into the player queue to keep playback in Frame.
 
 ## Open local media directly
 

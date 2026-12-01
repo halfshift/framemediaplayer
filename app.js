@@ -5,6 +5,10 @@ const playerCard = document.querySelector(".player-card");
 const youtubeForm = document.querySelector("#youtubeForm");
 const youtubeUrlInput = document.querySelector("#youtubeUrl");
 const youtubePlayer = document.querySelector("#youtubePlayer");
+const youtubeQueueButton = document.querySelector("#youtubeQueueButton");
+const youtubeQueuePanel = document.querySelector("#youtubeQueuePanel");
+const youtubeQueueCount = document.querySelector("#youtubeQueueCount");
+const youtubeQueueItems = document.querySelector("#youtubeQueueItems");
 const dropZone = document.querySelector("#dropZone");
 const emptyState = document.querySelector("#emptyState");
 const audioState = document.querySelector("#audioState");
@@ -56,6 +60,12 @@ let playerVolume = 1;
 let playerMuted = false;
 let stageClickTimeout = null;
 let youtubeMode = false;
+let youtubeEnded = false;
+let currentYouTubeVideoId = "";
+let youtubeApiPromise = null;
+let youtubePlayerApi = null;
+let youtubePlayerApiReady = false;
+const youtubeQueue = [];
 
 function resetTrackSelectors() {
   audioTrackSelect.replaceChildren(new Option("Browser default", "default"));
@@ -99,25 +109,169 @@ function getYouTubeVideoId(value) {
   return /^[A-Za-z0-9_-]{11}$/.test(videoId) ? videoId : null;
 }
 
+function loadYouTubeApi() {
+  if (window.YT && window.YT.Player) return Promise.resolve(window.YT);
+  if (youtubeApiPromise) return youtubeApiPromise;
+
+  youtubeApiPromise = new Promise((resolve, reject) => {
+    window.onYouTubeIframeAPIReady = () => resolve(window.YT);
+    const script = document.createElement("script");
+    script.src = "https://www.youtube.com/iframe_api";
+    script.async = true;
+    script.addEventListener("error", () => reject(new Error("Could not load YouTube's player API.")), { once: true });
+    document.head.append(script);
+  });
+  return youtubeApiPromise;
+}
+
+function renderYouTubeQueue() {
+  youtubeQueueItems.replaceChildren();
+  youtubeQueuePanel.hidden = youtubeQueue.length === 0;
+  youtubeQueueCount.textContent = `${youtubeQueue.length} video${youtubeQueue.length === 1 ? "" : "s"}`;
+
+  youtubeQueue.forEach((item, index) => {
+    const row = document.createElement("li");
+    const playButton = document.createElement("button");
+    const number = document.createElement("span");
+    const name = document.createElement("span");
+    const removeButton = document.createElement("button");
+
+    row.className = "playlist-row";
+    playButton.type = "button";
+    playButton.className = "playlist-item";
+    playButton.dataset.youtubeQueueIndex = String(index);
+    number.className = "playlist-number";
+    number.textContent = String(index + 1).padStart(2, "0");
+    name.className = "playlist-name";
+    name.textContent = item.title || `YouTube video · ${item.videoId}`;
+    playButton.append(number, name);
+
+    removeButton.type = "button";
+    removeButton.className = "remove-track";
+    removeButton.dataset.removeYouTubeQueueIndex = String(index);
+    removeButton.setAttribute("aria-label", `Remove ${name.textContent} from the YouTube queue`);
+    removeButton.title = `Remove ${name.textContent}`;
+    removeButton.textContent = "×";
+
+    row.append(playButton, removeButton);
+    youtubeQueueItems.append(row);
+  });
+}
+
+function updateYouTubeVideoInfo(player) {
+  if (!youtubeMode) return;
+  const data = player.getVideoData();
+  if (data.video_id) currentYouTubeVideoId = data.video_id;
+  fileName.textContent = data.title || `YouTube video · ${currentYouTubeVideoId}`;
+  fileMeta.textContent = "Embedded YouTube player · requires internet";
+}
+
+function handleYouTubeStateChange(event) {
+  if (!youtubeMode) return;
+  updateYouTubeVideoInfo(event.target);
+
+  if (event.data === window.YT.PlayerState.PLAYING) {
+    youtubeEnded = false;
+    setStatus("");
+    return;
+  }
+
+  if (event.data !== window.YT.PlayerState.ENDED) return;
+  youtubeEnded = true;
+  if (youtubeQueue.length === 0) {
+    setStatus("Video finished. Add another YouTube link to play it next.");
+    return;
+  }
+
+  const nextVideo = youtubeQueue.shift();
+  renderYouTubeQueue();
+  playYouTubeVideo(nextVideo.videoId);
+}
+
+function initializeYouTubePlayer() {
+  loadYouTubeApi().then((YT) => {
+    if (!youtubePlayerApi) {
+      youtubePlayerApi = new YT.Player(youtubePlayer, {
+        events: {
+          onReady: (event) => {
+            youtubePlayerApiReady = true;
+            updateYouTubeVideoInfo(event.target);
+          },
+          onStateChange: handleYouTubeStateChange,
+          onError: (event) => {
+            if (!youtubeMode) return;
+            const message = event.data === 101 || event.data === 150
+              ? "This video doesn’t allow embedded playback."
+              : `YouTube player error (${event.data}).`;
+            setStatus(message, true);
+          },
+        },
+      });
+    } else if (youtubePlayerApiReady && youtubeMode) {
+      youtubePlayerApi.loadVideoById(currentYouTubeVideoId);
+    }
+  }).catch((error) => {
+    console.error("Could not initialize YouTube playback controls:", error);
+    if (youtubeMode) {
+      setStatus("Video playback may work, but YouTube titles and the in-player queue are unavailable.", true);
+    }
+  });
+}
+
 function playYouTubeVideo(videoId) {
   if (location.protocol !== "http:" && location.protocol !== "https:") {
     setStatus("YouTube links work when this player is hosted on a website. Local files can still be played here.", true);
     return;
   }
 
-  clearCurrentTrack();
+  if (!youtubeMode) clearCurrentTrack();
   youtubeMode = true;
+  youtubeEnded = false;
+  currentYouTubeVideoId = videoId;
   playerCard.classList.add("youtube-active");
   youtubePlayer.hidden = false;
-  youtubePlayer.src = `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&controls=1&playsinline=1&rel=0`;
   emptyState.hidden = true;
   dropZone.classList.add("has-media");
   fileName.textContent = `YouTube video · ${videoId}`;
-  fileMeta.textContent = "Embedded player · requires internet";
+  fileMeta.textContent = "Embedded YouTube player · requires internet";
   fileIndicator.classList.add("ready");
+  if (youtubePlayerApiReady) {
+    youtubePlayerApi.loadVideoById(videoId);
+  } else {
+    const embedUrl = new URL(`https://www.youtube-nocookie.com/embed/${videoId}`);
+    embedUrl.search = new URLSearchParams({
+      autoplay: "1",
+      controls: "1",
+      playsinline: "1",
+      rel: "0",
+      enablejsapi: "1",
+      origin: location.origin,
+    });
+    youtubePlayer.src = embedUrl.toString();
+    initializeYouTubePlayer();
+  }
   renderPlaylist();
   updateControls();
   setStatus("");
+}
+
+function queueYouTubeVideo(videoId) {
+  if (location.protocol !== "http:" && location.protocol !== "https:") {
+    setStatus("YouTube links work when this player is hosted on a website. Local files can still be played here.", true);
+    return;
+  }
+
+  youtubeQueue.push({ videoId, title: "" });
+  renderYouTubeQueue();
+
+  if (!youtubeMode || youtubeEnded) {
+    const nextVideo = youtubeQueue.shift();
+    renderYouTubeQueue();
+    playYouTubeVideo(nextVideo.videoId);
+    return;
+  }
+
+  setStatus("YouTube video added to the queue.");
 }
 
 function updateTrackControls() {
@@ -369,14 +523,24 @@ function getPreviousTrackIndex() {
   return repeatMode === "all" && playlist.length > 1 ? playlist.length - 1 : -1;
 }
 
+function stopYouTubePlayback() {
+  youtubeMode = false;
+  youtubeEnded = false;
+  currentYouTubeVideoId = "";
+  if (youtubePlayerApiReady) {
+    youtubePlayerApi.stopVideo();
+  } else {
+    youtubePlayer.removeAttribute("src");
+  }
+  youtubePlayer.hidden = true;
+  playerCard.classList.remove("youtube-active");
+}
+
 function loadTrack(index, autoplay = false) {
   const track = playlist[index];
   if (!track) return;
 
-  youtubeMode = false;
-  playerCard.classList.remove("youtube-active");
-  youtubePlayer.hidden = true;
-  youtubePlayer.removeAttribute("src");
+  stopYouTubePlayback();
   resetTrackSelectors();
   const nextMedia = track.kind === "audio" ? audio : video;
   if (activeMedia !== nextMedia) {
@@ -426,10 +590,7 @@ function loadTrack(index, autoplay = false) {
 }
 
 function clearCurrentTrack() {
-  youtubeMode = false;
-  playerCard.classList.remove("youtube-active");
-  youtubePlayer.hidden = true;
-  youtubePlayer.removeAttribute("src");
+  stopYouTubePlayback();
   resetTrackSelectors();
   for (const mediaElement of [video, audio]) {
     mediaElement.pause();
@@ -629,6 +790,32 @@ youtubeForm.addEventListener("submit", (event) => {
     return;
   }
   playYouTubeVideo(videoId);
+});
+
+youtubeQueueButton.addEventListener("click", () => {
+  const videoId = getYouTubeVideoId(youtubeUrlInput.value);
+  if (!videoId) {
+    setStatus("Enter a valid YouTube video link before adding it to the queue.", true);
+    return;
+  }
+  queueYouTubeVideo(videoId);
+});
+
+youtubeQueueItems.addEventListener("click", (event) => {
+  const removeButton = event.target.closest("button[data-remove-youtube-queue-index]");
+  if (removeButton) {
+    youtubeQueue.splice(Number(removeButton.dataset.removeYoutubeQueueIndex), 1);
+    renderYouTubeQueue();
+    return;
+  }
+
+  const playButton = event.target.closest("button[data-youtube-queue-index]");
+  if (playButton) {
+    const [queuedVideo] = youtubeQueue.splice(Number(playButton.dataset.youtubeQueueIndex), 1);
+    if (!queuedVideo) return;
+    renderYouTubeQueue();
+    playYouTubeVideo(queuedVideo.videoId);
+  }
 });
 
 chooseButton.addEventListener("click", () => {
