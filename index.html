@@ -36,8 +36,8 @@
             <input id="youtubeUrl" class="youtube-url-input" type="url" inputmode="url" autocomplete="url" placeholder="Paste a YouTube video link" aria-describedby="youtubeHint">
             <button class="choose-button youtube-submit" type="submit">Play link</button>
           </div>
-          <button class="choose-button youtube-queue-button" id="youtubeQueueButton" type="button">Add to queue</button>
-          <p class="youtube-hint" id="youtubeHint">Requires internet. Queue links here to keep them in Frame; some videos don’t allow embedding.</p>
+          <button class="choose-button youtube-queue-button" id="youtubeQueueButton" type="button">Add to playlist</button>
+          <p class="youtube-hint" id="youtubeHint">Requires internet. Added YouTube links appear in the playlist; some videos don’t allow embedding.</p>
         </form>
 
         <div class="video-stage" id="dropZone" title="Click to play or pause; double-click to toggle fullscreen">
@@ -163,7 +163,7 @@
         <div class="drop-preference">
           <div>
             <p class="drop-preference-title">When you drop media</p>
-            <p class="drop-preference-hint">Choose whether dropped files join or replace your playlist.</p>
+            <p class="drop-preference-hint">Choose whether dropped files join or replace your playlist. Drop files on the playlist to add them.</p>
           </div>
           <button class="drop-mode-toggle" id="dropModeToggle" type="button" role="switch" aria-checked="true" aria-label="Dropped files will be added to the playlist">
             <span class="drop-mode-state" id="dropModeState">Add to playlist</span>
@@ -177,13 +177,6 @@
             <span id="playlistSummary">0 items</span>
           </div>
           <ul class="playlist-items" id="playlistItems"></ul>
-        </section>
-        <section class="playlist-panel youtube-queue-panel" id="youtubeQueuePanel" aria-label="YouTube queue" hidden>
-          <div class="playlist-heading">
-            <h2>Up next on YouTube</h2>
-            <span id="youtubeQueueCount">0 videos</span>
-          </div>
-          <ul class="playlist-items" id="youtubeQueueItems"></ul>
         </section>
       </section>
 

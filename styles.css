@@ -820,6 +820,12 @@ h1 span {
   border-top: 1px solid #2b2d35;
 }
 
+.playlist-panel.dragging {
+  outline: 2px dashed var(--accent);
+  outline-offset: -5px;
+  background: rgba(193, 239, 118, 0.05);
+}
+
 .playlist-heading {
   display: flex;
   align-items: center;

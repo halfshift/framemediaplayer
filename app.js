@@ -6,9 +6,6 @@ const youtubeForm = document.querySelector("#youtubeForm");
 const youtubeUrlInput = document.querySelector("#youtubeUrl");
 const youtubePlayer = document.querySelector("#youtubePlayer");
 const youtubeQueueButton = document.querySelector("#youtubeQueueButton");
-const youtubeQueuePanel = document.querySelector("#youtubeQueuePanel");
-const youtubeQueueCount = document.querySelector("#youtubeQueueCount");
-const youtubeQueueItems = document.querySelector("#youtubeQueueItems");
 const dropZone = document.querySelector("#dropZone");
 const emptyState = document.querySelector("#emptyState");
 const audioState = document.querySelector("#audioState");
@@ -60,12 +57,10 @@ let playerVolume = 1;
 let playerMuted = false;
 let stageClickTimeout = null;
 let youtubeMode = false;
-let youtubeEnded = false;
 let currentYouTubeVideoId = "";
 let youtubeApiPromise = null;
 let youtubePlayerApi = null;
 let youtubePlayerApiReady = false;
-const youtubeQueue = [];
 
 function resetTrackSelectors() {
   audioTrackSelect.replaceChildren(new Option("Browser default", "default"));
@@ -124,44 +119,15 @@ function loadYouTubeApi() {
   return youtubeApiPromise;
 }
 
-function renderYouTubeQueue() {
-  youtubeQueueItems.replaceChildren();
-  youtubeQueuePanel.hidden = youtubeQueue.length === 0;
-  youtubeQueueCount.textContent = `${youtubeQueue.length} video${youtubeQueue.length === 1 ? "" : "s"}`;
-
-  youtubeQueue.forEach((item, index) => {
-    const row = document.createElement("li");
-    const playButton = document.createElement("button");
-    const number = document.createElement("span");
-    const name = document.createElement("span");
-    const removeButton = document.createElement("button");
-
-    row.className = "playlist-row";
-    playButton.type = "button";
-    playButton.className = "playlist-item";
-    playButton.dataset.youtubeQueueIndex = String(index);
-    number.className = "playlist-number";
-    number.textContent = String(index + 1).padStart(2, "0");
-    name.className = "playlist-name";
-    name.textContent = item.title || `YouTube video · ${item.videoId}`;
-    playButton.append(number, name);
-
-    removeButton.type = "button";
-    removeButton.className = "remove-track";
-    removeButton.dataset.removeYouTubeQueueIndex = String(index);
-    removeButton.setAttribute("aria-label", `Remove ${name.textContent} from the YouTube queue`);
-    removeButton.title = `Remove ${name.textContent}`;
-    removeButton.textContent = "×";
-
-    row.append(playButton, removeButton);
-    youtubeQueueItems.append(row);
-  });
-}
-
 function updateYouTubeVideoInfo(player) {
   if (!youtubeMode) return;
   const data = player.getVideoData();
   if (data.video_id) currentYouTubeVideoId = data.video_id;
+  const currentTrack = playlist[currentIndex];
+  if (currentTrack?.source === "youtube" && data.title) {
+    currentTrack.title = data.title;
+    renderPlaylist();
+  }
   fileName.textContent = data.title || `YouTube video · ${currentYouTubeVideoId}`;
   fileMeta.textContent = "Embedded YouTube player · requires internet";
 }
@@ -171,21 +137,18 @@ function handleYouTubeStateChange(event) {
   updateYouTubeVideoInfo(event.target);
 
   if (event.data === window.YT.PlayerState.PLAYING) {
-    youtubeEnded = false;
     setStatus("");
     return;
   }
 
   if (event.data !== window.YT.PlayerState.ENDED) return;
-  youtubeEnded = true;
-  if (youtubeQueue.length === 0) {
-    setStatus("Video finished. Add another YouTube link to play it next.");
-    return;
+  if (repeatMode === "one") {
+    loadTrack(currentIndex, true);
+  } else if (getNextTrackIndex(repeatMode === "all") !== -1) {
+    playNext();
+  } else {
+    setStatus("Video finished.");
   }
-
-  const nextVideo = youtubeQueue.shift();
-  renderYouTubeQueue();
-  playYouTubeVideo(nextVideo.videoId);
 }
 
 function initializeYouTubePlayer() {
@@ -213,34 +176,49 @@ function initializeYouTubePlayer() {
   }).catch((error) => {
     console.error("Could not initialize YouTube playback controls:", error);
     if (youtubeMode) {
-      setStatus("Video playback may work, but YouTube titles and the in-player queue are unavailable.", true);
+      setStatus("Video playback may work, but YouTube titles and playlist controls are unavailable.", true);
     }
   });
 }
 
-function playYouTubeVideo(videoId) {
+function playYouTubeVideo(videoId, index, autoplay = true) {
   if (location.protocol !== "http:" && location.protocol !== "https:") {
     setStatus("YouTube links work when this player is hosted on a website. Local files can still be played here.", true);
     return;
   }
 
-  if (!youtubeMode) clearCurrentTrack();
+  for (const mediaElement of [video, audio]) {
+    mediaElement.pause();
+    mediaElement.removeAttribute("src");
+    mediaElement.load();
+  }
+  activeMedia = video;
+  video.hidden = true;
+  audio.hidden = true;
+  audioState.hidden = true;
+  resetTrackSelectors();
   youtubeMode = true;
-  youtubeEnded = false;
   currentYouTubeVideoId = videoId;
+  currentIndex = index;
   playerCard.classList.add("youtube-active");
   youtubePlayer.hidden = false;
   emptyState.hidden = true;
   dropZone.classList.add("has-media");
-  fileName.textContent = `YouTube video · ${videoId}`;
+  const currentTrack = playlist[index];
+  fileName.textContent = currentTrack?.title || `YouTube video · ${videoId}`;
   fileMeta.textContent = "Embedded YouTube player · requires internet";
   fileIndicator.classList.add("ready");
+  if (shuffleEnabled) shufflePosition = shuffleOrder.indexOf(index);
   if (youtubePlayerApiReady) {
-    youtubePlayerApi.loadVideoById(videoId);
+    if (autoplay) {
+      youtubePlayerApi.loadVideoById(videoId);
+    } else {
+      youtubePlayerApi.cueVideoById(videoId);
+    }
   } else {
     const embedUrl = new URL(`https://www.youtube-nocookie.com/embed/${videoId}`);
     embedUrl.search = new URLSearchParams({
-      autoplay: "1",
+      autoplay: autoplay ? "1" : "0",
       controls: "1",
       playsinline: "1",
       rel: "0",
@@ -255,27 +233,33 @@ function playYouTubeVideo(videoId) {
   setStatus("");
 }
 
-function queueYouTubeVideo(videoId) {
+function addYouTubeToPlaylist(videoId) {
   if (location.protocol !== "http:" && location.protocol !== "https:") {
     setStatus("YouTube links work when this player is hosted on a website. Local files can still be played here.", true);
-    return;
+    return -1;
   }
 
-  youtubeQueue.push({ videoId, title: "" });
-  renderYouTubeQueue();
+  const index = playlist.length;
+  playlist.push({ source: "youtube", videoId, title: "" });
+  if (shuffleEnabled) updateShuffleOrder();
+  playlistPanel.hidden = false;
+  renderPlaylist();
+  updateControls();
+  return index;
+}
 
-  if (!youtubeMode || youtubeEnded) {
-    const nextVideo = youtubeQueue.shift();
-    renderYouTubeQueue();
-    playYouTubeVideo(nextVideo.videoId);
+function queueYouTubeVideo(videoId) {
+  const index = addYouTubeToPlaylist(videoId);
+  if (index === -1) return;
+  if (currentIndex === -1) {
+    loadTrack(index, true);
     return;
   }
-
-  setStatus("YouTube video added to the queue.");
+  setStatus("YouTube video added to the playlist.");
 }
 
 function updateTrackControls() {
-  const hasTrack = currentIndex !== -1;
+  const hasTrack = currentIndex !== -1 && playlist[currentIndex]?.source !== "youtube";
   const nativeAudioTracks = Array.from(activeMedia.audioTracks || []);
   const subtitleTracks = getSubtitleTracks(activeMedia);
   resetTrackSelectors();
@@ -384,7 +368,7 @@ function updateStatus(skippedCount = 0) {
     messages.push(`${skippedCount} file${skippedCount === 1 ? "" : "s"} skipped; choose a supported video or audio file.`);
   }
   const currentTrack = playlist[currentIndex];
-  if (currentTrack && getFileExtension(currentTrack.file) === "mp4"
+  if (currentTrack?.source !== "youtube" && currentTrack && getFileExtension(currentTrack.file) === "mp4"
     && activeMedia.canPlayType('audio/mp4; codecs="mp4a.40.2"') === "") {
     messages.push("This browser doesn’t report AAC audio support. MP4 media may use AAC; try a browser with AAC codecs or a file with compatible audio.");
   }
@@ -400,7 +384,7 @@ function syncPlayButton() {
 
 function updateTransportControls() {
   const hasTrack = currentIndex !== -1;
-  previousButton.disabled = !hasTrack || (activeMedia.currentTime <= 3 && getPreviousTrackIndex() === -1);
+  previousButton.disabled = !hasTrack || (!youtubeMode && activeMedia.currentTime <= 3 && getPreviousTrackIndex() === -1);
   playButton.disabled = !hasTrack;
   nextButton.disabled = !hasTrack || getNextTrackIndex(repeatMode === "all") === -1;
   seekBar.disabled = !hasTrack || !Number.isFinite(activeMedia.duration);
@@ -410,14 +394,15 @@ function updateTransportControls() {
 }
 
 function updateControls() {
-  const hasMedia = playlist.length > 0;
-  shuffleButton.disabled = !hasMedia || youtubeMode;
+  const playlistItemCount = playlist.length;
+  const hasMedia = playlistItemCount > 0;
+  shuffleButton.disabled = !hasMedia;
   shuffleButton.setAttribute("aria-pressed", String(shuffleEnabled));
   shuffleButton.setAttribute("aria-label", `Shuffle ${shuffleEnabled ? "on" : "off"}`);
   shuffleButton.title = `Shuffle ${shuffleEnabled ? "on" : "off"}`;
   shuffleButton.classList.toggle("is-active", shuffleEnabled);
 
-  repeatButton.disabled = !hasMedia || youtubeMode;
+  repeatButton.disabled = !hasMedia;
   repeatButton.setAttribute("aria-label", `Repeat ${repeatMode}`);
   repeatButton.title = `Repeat ${repeatMode}`;
   repeatButton.classList.toggle("is-active", repeatMode !== "off");
@@ -426,8 +411,8 @@ function updateControls() {
   playlistToggle.disabled = !hasMedia;
   playlistToggle.setAttribute("aria-expanded", String(!playlistPanel.hidden));
   playlistToggle.classList.toggle("is-active", !playlistPanel.hidden);
-  playlistCount.textContent = String(playlist.length);
-  const itemCount = `${playlist.length} item${playlist.length === 1 ? "" : "s"}`;
+  playlistCount.textContent = String(playlistItemCount);
+  const itemCount = `${playlistItemCount} item${playlistItemCount === 1 ? "" : "s"}`;
   playlistToggle.setAttribute("aria-label", `${playlistPanel.hidden ? "Show" : "Hide"} playlist, ${itemCount}`);
   playlistSummary.textContent = itemCount;
 
@@ -457,19 +442,23 @@ function renderPlaylist() {
     selectButton.classList.toggle("is-current", index === currentIndex);
     if (index === currentIndex) {
       selectButton.setAttribute("aria-current", "true");
+    } else {
+      selectButton.removeAttribute("aria-current");
     }
 
     number.className = "playlist-number";
     number.textContent = String(index + 1).padStart(2, "0");
     name.className = "playlist-name";
-    name.textContent = track.file.name;
+    name.textContent = track.source === "youtube"
+      ? track.title || `YouTube video · ${track.videoId}`
+      : track.file.name;
     selectButton.append(number, name);
 
     removeButton.type = "button";
     removeButton.className = "remove-track";
     removeButton.dataset.removeIndex = String(index);
-    removeButton.setAttribute("aria-label", `Remove ${track.file.name} from playlist`);
-    removeButton.title = `Remove ${track.file.name}`;
+    removeButton.setAttribute("aria-label", `Remove ${name.textContent} from playlist`);
+    removeButton.title = `Remove ${name.textContent}`;
     removeButton.textContent = "×";
 
     item.append(selectButton, removeButton);
@@ -525,7 +514,6 @@ function getPreviousTrackIndex() {
 
 function stopYouTubePlayback() {
   youtubeMode = false;
-  youtubeEnded = false;
   currentYouTubeVideoId = "";
   if (youtubePlayerApiReady) {
     youtubePlayerApi.stopVideo();
@@ -539,6 +527,11 @@ function stopYouTubePlayback() {
 function loadTrack(index, autoplay = false) {
   const track = playlist[index];
   if (!track) return;
+
+  if (track.source === "youtube") {
+    playYouTubeVideo(track.videoId, index, autoplay);
+    return;
+  }
 
   stopYouTubePlayback();
   resetTrackSelectors();
@@ -618,21 +611,28 @@ function removeTrack(index) {
 
   const removedTrack = playlist[index];
   const wasCurrent = index === currentIndex;
-  const wasPlaying = wasCurrent && !activeMedia.paused;
+  const wasPlaying = wasCurrent && (youtubeMode
+    ? youtubePlayerApiReady && youtubePlayerApi.getPlayerState() === window.YT.PlayerState.PLAYING
+    : !activeMedia.paused);
   const previousShufflePosition = shufflePosition;
 
+  if (wasCurrent) {
+    if (youtubeMode) stopYouTubePlayback();
+    else activeMedia.pause();
+  }
   playlist.splice(index, 1);
   shuffleOrder = shuffleOrder
     .filter((trackIndex) => trackIndex !== index)
     .map((trackIndex) => trackIndex > index ? trackIndex - 1 : trackIndex);
 
   if (playlist.length === 0) {
-    if (!youtubeMode) clearCurrentTrack();
+    clearCurrentTrack();
     shuffleOrder = [];
     shufflePosition = 0;
     renderPlaylist();
     updateControls();
   } else if (wasCurrent) {
+    currentIndex = -1;
     if (shuffleEnabled) {
       const nextPosition = Math.min(previousShufflePosition, shuffleOrder.length - 1);
       loadTrack(shuffleOrder[nextPosition], wasPlaying);
@@ -648,14 +648,14 @@ function removeTrack(index) {
     updateControls();
   }
 
-  URL.revokeObjectURL(removedTrack.url);
+  if (removedTrack.source !== "youtube") URL.revokeObjectURL(removedTrack.url);
   updateStatus();
 }
 
 function clearPlaylist() {
   clearCurrentTrack();
   for (const track of playlist) {
-    URL.revokeObjectURL(track.url);
+    if (track.source !== "youtube") URL.revokeObjectURL(track.url);
   }
   playlist.length = 0;
   shuffleOrder = [];
@@ -681,10 +681,9 @@ function addFiles(files, { replace = false, autoplay = false } = {}) {
     playlist.push({ file, url: URL.createObjectURL(file), kind: getMediaKind(file) });
   }
 
+  if (shuffleEnabled) updateShuffleOrder();
   if (currentIndex === -1) {
     loadTrack(firstNewIndex, autoplay);
-  } else if (shuffleEnabled) {
-    updateShuffleOrder();
   }
 
   renderPlaylist();
@@ -693,6 +692,11 @@ function addFiles(files, { replace = false, autoplay = false } = {}) {
 }
 
 function playNext(allowWrap = repeatMode === "all") {
+  if (repeatMode === "one" && currentIndex !== -1) {
+    loadTrack(currentIndex, true);
+    return;
+  }
+
   if (shuffleEnabled && shufflePosition + 1 >= shuffleOrder.length && allowWrap && playlist.length > 1) {
     updateShuffleOrder();
     const nextIndex = shuffleOrder[1];
@@ -707,7 +711,7 @@ function playNext(allowWrap = repeatMode === "all") {
 }
 
 function playPrevious() {
-  if (activeMedia.currentTime > 3) {
+  if (!youtubeMode && activeMedia.currentTime > 3) {
     activeMedia.currentTime = 0;
     return;
   }
@@ -745,6 +749,16 @@ function updateVolumeControl() {
 
 function togglePlayback() {
   if (currentIndex === -1) return;
+
+  if (youtubeMode) {
+    if (!youtubePlayerApiReady) return;
+    if (youtubePlayerApi.getPlayerState() === window.YT.PlayerState.PLAYING) {
+      youtubePlayerApi.pauseVideo();
+    } else {
+      youtubePlayerApi.playVideo();
+    }
+    return;
+  }
 
   if (activeMedia.paused) {
     const playback = activeMedia.play();
@@ -789,33 +803,17 @@ youtubeForm.addEventListener("submit", (event) => {
     setStatus("Enter a valid YouTube video link, such as a watch, youtu.be, Shorts, or embed URL.", true);
     return;
   }
-  playYouTubeVideo(videoId);
+  const index = addYouTubeToPlaylist(videoId);
+  if (index !== -1) loadTrack(index, true);
 });
 
 youtubeQueueButton.addEventListener("click", () => {
   const videoId = getYouTubeVideoId(youtubeUrlInput.value);
   if (!videoId) {
-    setStatus("Enter a valid YouTube video link before adding it to the queue.", true);
+    setStatus("Enter a valid YouTube video link before adding it to the playlist.", true);
     return;
   }
   queueYouTubeVideo(videoId);
-});
-
-youtubeQueueItems.addEventListener("click", (event) => {
-  const removeButton = event.target.closest("button[data-remove-youtube-queue-index]");
-  if (removeButton) {
-    youtubeQueue.splice(Number(removeButton.dataset.removeYoutubeQueueIndex), 1);
-    renderYouTubeQueue();
-    return;
-  }
-
-  const playButton = event.target.closest("button[data-youtube-queue-index]");
-  if (playButton) {
-    const [queuedVideo] = youtubeQueue.splice(Number(playButton.dataset.youtubeQueueIndex), 1);
-    if (!queuedVideo) return;
-    renderYouTubeQueue();
-    playYouTubeVideo(queuedVideo.videoId);
-  }
 });
 
 chooseButton.addEventListener("click", () => {
@@ -905,7 +903,7 @@ for (const mediaElement of [video, audio]) {
     if (mediaElement !== activeMedia) return;
     updateTrackControls();
     const track = playlist[currentIndex];
-    if (track && Number.isFinite(activeMedia.duration)) {
+    if (track && track.source !== "youtube" && Number.isFinite(activeMedia.duration)) {
       const kindLabel = track.kind === "audio" ? "Audio" : "Video";
       fileMeta.textContent = `${formatBytes(track.file.size)} · ${formatDuration(activeMedia.duration)} · ${kindLabel}`;
       updateTimeline();
@@ -928,11 +926,12 @@ for (const mediaElement of [video, audio]) {
     if (mediaElement === activeMedia) updateVolumeControl();
   });
   mediaElement.addEventListener("ended", () => {
-    if (mediaElement === activeMedia) playNext();
+    if (mediaElement === activeMedia && !youtubeMode) playNext();
   });
   mediaElement.addEventListener("error", () => {
     if (mediaElement !== activeMedia) return;
     const track = playlist[currentIndex];
+    if (!track || track.source === "youtube") return;
     const kindLabel = track && track.kind === "audio" ? "audio" : "video";
     setStatus(`This ${kindLabel} format or codec isn’t supported by your browser. Standalone playback uses browser codecs and can’t convert unsupported formats.`);
   });
@@ -977,13 +976,31 @@ dropZone.addEventListener("dragleave", (event) => {
 dropZone.addEventListener("drop", (event) => {
   event.preventDefault();
   dropZone.classList.remove("dragging");
-  const files = Array.from(event.dataTransfer.files);
+  const files = Array.from(event.dataTransfer?.files || []);
   addFiles(files, { replace: !dropsAddToPlaylist, autoplay: !dropsAddToPlaylist });
+});
+
+playlistPanel.addEventListener("dragover", (event) => {
+  event.preventDefault();
+  playlistPanel.classList.add("dragging");
+});
+
+playlistPanel.addEventListener("dragleave", (event) => {
+  if (!playlistPanel.contains(event.relatedTarget)) {
+    playlistPanel.classList.remove("dragging");
+  }
+});
+
+playlistPanel.addEventListener("drop", (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  playlistPanel.classList.remove("dragging");
+  addFiles(Array.from(event.dataTransfer?.files || []));
 });
 
 window.addEventListener("beforeunload", () => {
   for (const track of playlist) {
-    URL.revokeObjectURL(track.url);
+    if (track.source !== "youtube") URL.revokeObjectURL(track.url);
   }
 });
 

@@ -6,7 +6,7 @@ Frame is a static website; it has no build step, backend, package installation, 
 
 The YouTube iframe uses `referrerpolicy="strict-origin-when-cross-origin"` to send the site's origin to YouTube, as required for embedded playback. The official YouTube IFrame Player API is loaded to display video titles and play queued links. If your host applies a Content Security Policy, allow scripts from `https://www.youtube.com` and frames from `https://www.youtube-nocookie.com`. Some videos prohibit embedding or may be unavailable in the viewer's region.
 
-Use **Add to queue** to play additional YouTube links in Frame; queued videos play in order when the current video ends. YouTube controls its own cross-origin “More videos” links, so Frame cannot prevent those links from opening YouTube separately. Paste those links into the player queue to keep playback in Frame.
+Use **Add to playlist** to add YouTube links to the same playlist as local media. Played YouTube videos stay in the playlist. Shuffle and repeat apply to both local files and YouTube links; videos advance through the mixed playlist when playback ends. Drag media directly onto the playlist to add it without replacing the current item. YouTube controls its own cross-origin “More videos” links, so Frame cannot prevent those links from opening YouTube separately. Paste those links into the player to add them to the playlist and play them in Frame.
 
 ## Open local media directly
 
